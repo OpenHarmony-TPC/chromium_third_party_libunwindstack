@@ -1,0 +1,10 @@
+[
+    {
+        "Name": "chromium_third_party_libunwindstack",                   # 上游开源软件名全称
+        "License":        # 上游开源软件中包含的许可证信息
+        "License File":       # 许可证所在文件路径
+        "Version Number": "6868358481bb1e5e20d155c1084dc436c88b5e6b",
+        "Upstream URL": "https://chromium.googlesource.com/chromium/src/third_party/libunwindstack.git@6868358481bb1e5e20d155c1084dc436c88b5e6b",   # 上游软件包发布地址
+        "Description": "第三方软件libunwindstack"           # 开源软件功能描述
+    }
+]
