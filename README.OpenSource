@@ -6,6 +6,6 @@
         "Version Number": "6868358481bb1e5e20d155c1084dc436c88b5e6b",
         "Owner": "huangjiewen2@huawei.com",
         "Upstream URL": "https://chromium.googlesource.com/chromium/src/third_party/libunwindstack.git@6868358481bb1e5e20d155c1084dc436c88b5e6b",
-        "Description": "第三方软件libunwindstack"
+        "Description": "第三方软件libunwindstack，可以很方便的获取函数栈中的内容，极大的方便了对函数间调用关系的了解"
     }
 ]
