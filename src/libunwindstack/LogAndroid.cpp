@@ -16,19 +16,6 @@
 
 #include <stdarg.h>
 #include <stdint.h>
-#include <stdio.h>
-
-#include <string>
-
-#define LOG_TAG "unwind"
-#if 0
-#include <log/log.h>
-#endif
-
-#if defined(__BIONIC__) && !defined(__ANDROID_NDK__)
-#include <async_safe/log.h>
-#endif
-#include <android-base/stringprintf.h>
 
 #include <unwindstack/Log.h>
 
@@ -36,56 +23,13 @@ namespace unwindstack {
 
 namespace Log {
 
-#if 0
-// Send the data to the log.
-static void LogWithPriority(int priority, uint8_t indent, const char* format, va_list args) {
-  std::string real_format;
-  if (indent > 0) {
-    real_format = android::base::StringPrintf("%*s%s", 2 * indent, " ", format);
-  } else {
-    real_format = format;
-  }
-  LOG_PRI_VA(priority, LOG_TAG, real_format.c_str(), args);
-}
-#endif
+void Info(const char* format, ...) {}
 
-void Info(const char* format, ...) {
-#if 0
-  va_list args;
-  va_start(args, format);
-  LogWithPriority(ANDROID_LOG_INFO, 0, format, args);
-  va_end(args);
-#endif
-}
+void Info(uint8_t indent, const char* format, ...) {}
 
-void Info(uint8_t indent, const char* format, ...) {
-#if 0
-  va_list args;
-  va_start(args, format);
-  LogWithPriority(ANDROID_LOG_INFO, indent, format, args);
-  va_end(args);
-#endif
-}
+void Error(const char* format, ...) {}
 
-void Error(const char* format, ...) {
-#if 0
-  va_list args;
-  va_start(args, format);
-  LogWithPriority(ANDROID_LOG_ERROR, 0, format, args);
-  va_end(args);
-#endif
-}
-
-#if defined(__BIONIC__) && !defined(__ANDROID_NDK__)
-void AsyncSafe(const char* format, ...) {
-  va_list args;
-  va_start(args, format);
-  async_safe_format_log_va_list(ANDROID_LOG_ERROR, "libunwindstack", format, args);
-  va_end(args);
-}
-#else
-void AsyncSafe(const char*, ...) {}
-#endif
+void AsyncSafe(const char* format, ...) {}
 
 }  // namespace Log
 
