@@ -36,8 +36,7 @@ enum class SdkVersion : uint32_t {
   kQ     = 29u,
   kR     = 30u,
   kS     = 31u,
-  kS_V2  = 32u,
-  kT     = 33u,
+  kT     = 32u,
   kMax   = std::numeric_limits<uint32_t>::max(),
 };
 

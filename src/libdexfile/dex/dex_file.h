@@ -17,19 +17,16 @@
 #ifndef ART_LIBDEXFILE_DEX_DEX_FILE_H_
 #define ART_LIBDEXFILE_DEX_DEX_FILE_H_
 
-#include <android-base/logging.h>
-
-#include <array>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include "base/array_ref.h"
+#include <android-base/logging.h>
+
 #include "base/globals.h"
 #include "base/macros.h"
-#include "base/mman.h"  // For the PROT_* and MAP_* constants.
 #include "base/value_object.h"
 #include "dex_file_structs.h"
 #include "dex_file_types.h"
@@ -54,55 +51,19 @@ namespace hiddenapi {
 enum class Domain : char;
 }  // namespace hiddenapi
 
-// Owns the physical storage that backs one or more DexFiles (that is, it can be shared).
-// It frees the storage (e.g. closes file) when all DexFiles that use it are all closed.
-//
-// The memory range must include all data used by the DexFiles including any shared data.
-//
-// It might also include surrounding non-dex data (e.g. it might represent vdex file).
+// Some instances of DexFile own the storage referred to by DexFile.  Clients who create
+// such management do so by subclassing Container.
 class DexFileContainer {
  public:
   DexFileContainer() { }
-  virtual ~DexFileContainer() {}
-
-  virtual bool IsReadOnly() const = 0;
-
-  // Make the underlying writeable. Return true on success (memory can be written).
+  virtual ~DexFileContainer() { }
+  virtual int GetPermissions() = 0;
+  virtual bool IsReadOnly() = 0;
   virtual bool EnableWrite() = 0;
-  // Make the underlying read-only. Return true on success (memory is read-only now).
   virtual bool DisableWrite() = 0;
 
-  virtual const uint8_t* Begin() const = 0;
-  virtual const uint8_t* End() const = 0;
-  size_t Size() const { return End() - Begin(); }
-
-  // TODO: Remove. This is only used by dexlayout to override the data section of the dex header,
-  //       and redirect it to intermediate memory buffer at completely unrelated memory location.
-  virtual ArrayRef<const uint8_t> Data() const { return {}; }
-
-  bool IsZip() const { return is_zip_; }
-  void SetIsZip() { is_zip_ = true; }
-  virtual bool IsFileMap() const { return false; }
-
  private:
-  bool is_zip_ = false;
   DISALLOW_COPY_AND_ASSIGN(DexFileContainer);
-};
-
-class MemoryDexFileContainer : public DexFileContainer {
- public:
-  MemoryDexFileContainer(const uint8_t* begin, const uint8_t* end) : begin_(begin), end_(end) {}
-  MemoryDexFileContainer(const uint8_t* begin, size_t size) : begin_(begin), end_(begin + size) {}
-  bool IsReadOnly() const override { return true; }
-  bool EnableWrite() override { return false; }
-  bool DisableWrite() override { return false; }
-  const uint8_t* Begin() const override { return begin_; }
-  const uint8_t* End() const override { return end_; }
-
- private:
-  const uint8_t* const begin_;
-  const uint8_t* const end_;
-  DISALLOW_COPY_AND_ASSIGN(MemoryDexFileContainer);
 };
 
 // Dex file is the API that exposes native dex files (ordinary dex files) and CompactDex.
@@ -116,8 +77,6 @@ class DexFile {
   static constexpr size_t kDexMagicSize = 4;
   static constexpr size_t kDexVersionLen = 4;
 
-  static constexpr uint32_t kDexContainerVersion = 41;
-
   // First Dex format version enforcing class definition ordering rules.
   static constexpr uint32_t kClassDefinitionOrderEnforcedVersion = 37;
 
@@ -128,19 +87,11 @@ class DexFile {
   static constexpr uint16_t kDexNoIndex16 = 0xFFFF;
   static constexpr uint32_t kDexNoIndex32 = 0xFFFFFFFF;
 
-  using Magic = std::array<uint8_t, 8>;
-
-  struct Sha1 : public std::array<uint8_t, kSha1DigestSize> {
-    std::string ToString() const;
-  };
-
-  static_assert(std::is_standard_layout_v<Sha1>);
-
   // Raw header_item.
   struct Header {
-    Magic magic_ = {};
+    uint8_t magic_[8] = {};
     uint32_t checksum_ = 0;  // See also location_checksum_
-    Sha1 signature_ = {};
+    uint8_t signature_[kSha1DigestSize] = {};
     uint32_t file_size_ = 0;  // size of entire file
     uint32_t header_size_ = 0;  // offset to start of next section
     uint32_t endian_tag_ = 0;
@@ -164,29 +115,6 @@ class DexFile {
 
     // Decode the dex magic version
     uint32_t GetVersion() const;
-
-    // Get the header_size that is expected for this version.
-    uint32_t GetExpectedHeaderSize() const;
-
-    // Returns true for standard DEX version 41 or newer.
-    bool HasDexContainer() const;
-
-    // Returns offset of this header within the container.
-    // Returns 0 for older dex versions without container.
-    uint32_t HeaderOffset() const;
-
-    // Returns size of the whole container.
-    // Returns file_size_ for older dex versions without container.
-    uint32_t ContainerSize() const;
-
-    // Set the DEX container fields to the given values.
-    // Must be [0, file_size_) for older dex versions.
-    void SetDexContainer(size_t header_offset, size_t container_size);
-  };
-
-  struct HeaderV41 : public Header {
-    uint32_t container_size_ = 0;  // total size of all dex files in the container.
-    uint32_t header_offset_ = 0;   // offset of this dex's header in the container.
   };
 
   // Map item type codes.
@@ -280,8 +208,6 @@ class DexFile {
     return location_checksum_;
   }
 
-  Sha1 GetSha1() const { return header_->signature_; }
-
   const Header& GetHeader() const {
     DCHECK(header_ != nullptr) << GetLocation();
     return *header_;
@@ -291,20 +217,6 @@ class DexFile {
   uint32_t GetDexVersion() const {
     return GetHeader().GetVersion();
   }
-
-  // Returns true if this is DEX V41 or later (i.e. supports container).
-  // Returns true even if the container contains just a single DEX file.
-  bool HasDexContainer() const { return GetHeader().HasDexContainer(); }
-
-  // Returns the whole memory range of the DEX V41 container.
-  // Returns just the range of the DEX file for V40 or older.
-  ArrayRef<const uint8_t> GetDexContainerRange() const {
-    return {Begin() - header_->HeaderOffset(), header_->ContainerSize()};
-  }
-
-  bool IsDexContainerFirstEntry() const { return Begin() == GetDexContainerRange().begin(); }
-
-  bool IsDexContainerLastEntry() const { return End() == GetDexContainerRange().end(); }
 
   // Returns true if the byte string points to the magic value.
   virtual bool IsMagicValid() const = 0;
@@ -504,7 +416,6 @@ class DexFile {
   // Returns the shorty of a method id.
   const char* GetMethodShorty(const dex::MethodId& method_id) const;
   const char* GetMethodShorty(const dex::MethodId& method_id, uint32_t* length) const;
-  std::string_view GetMethodShortyView(const dex::MethodId& method_id) const;
 
   // Returns the number of class definitions in the .dex file.
   uint32_t NumClassDefs() const {
@@ -599,7 +510,6 @@ class DexFile {
 
   // Returns the short form method descriptor for the given prototype.
   const char* GetShorty(dex::ProtoIndex proto_idx) const;
-  std::string_view GetShortyView(dex::ProtoIndex proto_idx) const;
   std::string_view GetShortyView(const dex::ProtoId& proto_id) const;
 
   const dex::TypeList* GetProtoParameters(const dex::ProtoId& proto_id) const {
@@ -632,8 +542,9 @@ class DexFile {
     // Check that the offset is in bounds.
     // Note that although the specification says that 0 should be used if there
     // is no debug information, some applications incorrectly use 0xFFFFFFFF.
-    return (debug_info_off == 0 || debug_info_off >= DataSize()) ? nullptr :
-                                                                   DataBegin() + debug_info_off;
+    return (debug_info_off == 0 || debug_info_off >= data_size_)
+        ? nullptr
+        : DataBegin() + debug_info_off;
   }
 
   struct PositionInfo {
@@ -798,25 +709,29 @@ class DexFile {
     }
   }
 
+  int GetPermissions() const;
+
   bool IsReadOnly() const;
 
   bool EnableWrite() const;
 
   bool DisableWrite() const;
 
-  const uint8_t* Begin() const { return begin_; }
+  const uint8_t* Begin() const {
+    return begin_;
+  }
 
-  const uint8_t* End() const { return Begin() + Size(); }
+  size_t Size() const {
+    return size_;
+  }
 
-  size_t Size() const { return header_->file_size_; }
+  const uint8_t* DataBegin() const {
+    return data_begin_;
+  }
 
-  size_t SizeIncludingSharedData() const { return GetDexContainerRange().end() - Begin(); }
-
-  static ArrayRef<const uint8_t> GetDataRange(const uint8_t* data, DexFileContainer* container);
-
-  const uint8_t* DataBegin() const { return data_.data(); }
-
-  size_t DataSize() const { return data_.size(); }
+  size_t DataSize() const {
+    return data_size_;
+  }
 
   template <typename T>
   const T* DataPointer(size_t offset) const {
@@ -887,7 +802,9 @@ class DexFile {
     return DataBegin() <= addr && addr < DataBegin() + DataSize();
   }
 
-  const std::shared_ptr<DexFileContainer>& GetContainer() const { return container_; }
+  DexFileContainer* GetContainer() const {
+    return container_.get();
+  }
 
   IterationRange<ClassIterator> GetClasses() const;
 
@@ -903,15 +820,14 @@ class DexFile {
   static constexpr uint32_t kDefaultMethodsVersion = 37;
 
   DexFile(const uint8_t* base,
+          size_t size,
+          const uint8_t* data_begin,
+          size_t data_size,
           const std::string& location,
           uint32_t location_checksum,
           const OatDexFile* oat_dex_file,
-          // Shared since several dex files may be stored in the same logical container.
-          std::shared_ptr<DexFileContainer> container,
+          std::unique_ptr<DexFileContainer> container,
           bool is_compact_dex);
-
-  template <typename T>
-  const T* GetSection(const uint32_t* offset, DexFileContainer* container);
 
   // Top-level initializer that calls other Init methods.
   bool Init(std::string* error_msg);
@@ -925,15 +841,14 @@ class DexFile {
   // The base address of the memory mapping.
   const uint8_t* const begin_;
 
-  size_t unused_size_ = 0;  // Preserve layout for DRM (b/305203031).
+  // The size of the underlying memory allocation in bytes.
+  const size_t size_;
 
-  // Data memory range: Most dex offsets are relative to this memory range.
-  // Standard dex: same as (begin_, size_).
-  // Dex container: all dex files (starting from the first header).
-  // Compact: shared data which is located after all non-shared data.
-  //
-  // This is different to the "data section" in the standard dex header.
-  ArrayRef<const uint8_t> const data_;
+  // The base address of the data section (same as Begin() for standard dex).
+  const uint8_t* const data_begin_;
+
+  // The size of the data section.
+  const size_t data_size_;
 
   // Typically the dex file name when available, alternatively some identifying string.
   //
@@ -986,7 +901,7 @@ class DexFile {
   mutable const OatDexFile* oat_dex_file_;
 
   // Manages the underlying memory allocation.
-  std::shared_ptr<DexFileContainer> container_;
+  std::unique_ptr<DexFileContainer> container_;
 
   // If the dex file is a compact dex file. If false then the dex file is a standard dex file.
   const bool is_compact_dex_;
@@ -1036,12 +951,7 @@ class EncodedArrayValueIterator {
 
   bool HasNext() const { return pos_ < array_size_; }
 
-  WARN_UNUSED bool MaybeNext();
-
-  ALWAYS_INLINE void Next() {
-    bool ok = MaybeNext();
-    DCHECK(ok) << "Unknown type: " << GetValueType();
-  }
+  void Next();
 
   enum ValueType {
     kByte         = 0x00,
@@ -1062,7 +972,6 @@ class EncodedArrayValueIterator {
     kAnnotation   = 0x1d,
     kNull         = 0x1e,
     kBoolean      = 0x1f,
-    kEndOfInput   = 0xff,
   };
 
   ValueType GetValueType() const { return type_; }

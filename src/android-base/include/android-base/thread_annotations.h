@@ -29,7 +29,8 @@
 #define SHARED_CAPABILITY(...) \
       THREAD_ANNOTATION_ATTRIBUTE__(shared_capability(__VA_ARGS__))
 
-#define GUARDED_BY(x)
+#define GUARDED_BY(x) \
+      THREAD_ANNOTATION_ATTRIBUTE__(guarded_by(x))
 
 #define PT_GUARDED_BY(x) \
       THREAD_ANNOTATION_ATTRIBUTE__(pt_guarded_by(x))
