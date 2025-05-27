@@ -51,7 +51,7 @@ bool Elf::Init() {
     return false;
   }
 
-  interface_.reset(CreateInterfaceFromMemory(memory_));
+  interface_.reset(CreateInterfaceFromMemory(memory_.get()));
   if (!interface_) {
     return false;
   }
@@ -73,8 +73,8 @@ void Elf::InitGnuDebugdata() {
     return;
   }
 
-  auto memory = interface_->CreateGnuDebugdataMemory();
-  gnu_debugdata_interface_.reset(CreateInterfaceFromMemory(memory));
+  gnu_debugdata_memory_ = interface_->CreateGnuDebugdataMemory();
+  gnu_debugdata_interface_.reset(CreateInterfaceFromMemory(gnu_debugdata_memory_.get()));
   ElfInterface* gnu = gnu_debugdata_interface_.get();
   if (gnu == nullptr) {
     return;
@@ -87,6 +87,8 @@ void Elf::InitGnuDebugdata() {
     gnu->InitHeaders();
     interface_->SetGnuDebugdataInterface(gnu);
   } else {
+    // Free all of the memory associated with the gnu_debugdata section.
+    gnu_debugdata_memory_.reset(nullptr);
     gnu_debugdata_interface_.reset(nullptr);
   }
 }
@@ -278,8 +280,8 @@ bool Elf::GetTextRange(uint64_t* addr, uint64_t* size) {
   return false;
 }
 
-ElfInterface* Elf::CreateInterfaceFromMemory(std::shared_ptr<Memory>& memory) {
-  if (!IsValidElf(memory.get())) {
+ElfInterface* Elf::CreateInterfaceFromMemory(Memory* memory) {
+  if (!IsValidElf(memory)) {
     return nullptr;
   }
 
@@ -300,6 +302,9 @@ ElfInterface* Elf::CreateInterfaceFromMemory(std::shared_ptr<Memory>& memory) {
     } else if (e_machine == EM_386) {
       arch_ = ARCH_X86;
       interface.reset(new ElfInterface32(memory));
+    } else if (e_machine == EM_MIPS) {
+      arch_ = ARCH_MIPS;
+      interface.reset(new ElfInterface32(memory));
     } else {
       // Unsupported.
       return nullptr;
@@ -315,8 +320,8 @@ ElfInterface* Elf::CreateInterfaceFromMemory(std::shared_ptr<Memory>& memory) {
       arch_ = ARCH_ARM64;
     } else if (e_machine == EM_X86_64) {
       arch_ = ARCH_X86_64;
-    } else if (e_machine == EM_RISCV) {
-      arch_ = ARCH_RISCV64;
+    } else if (e_machine == EM_MIPS) {
+      arch_ = ARCH_MIPS64;
     } else {
       // Unsupported.
       return nullptr;

@@ -28,7 +28,6 @@
 #include <unwindstack/Elf.h>
 #include <unwindstack/MapInfo.h>
 #include <unwindstack/Maps.h>
-#include <unwindstack/Memory.h>
 
 #include "MemoryFileAtOffset.h"
 #include "MemoryRange.h"
@@ -101,16 +100,16 @@ bool MapInfo::InitFileMemoryFromPreviousReadOnlyMap(MemoryFileAtOffset* memory) 
   return true;
 }
 
-std::shared_ptr<Memory> MapInfo::CreateFileMemory() {
+Memory* MapInfo::GetFileMemory() {
   // Fail on device maps.
   if (flags() & MAPS_FLAGS_DEVICE_MAP) {
     return nullptr;
   }
 
-  auto file_memory = std::make_shared<MemoryFileAtOffset>();
+  std::unique_ptr<MemoryFileAtOffset> memory(new MemoryFileAtOffset);
   if (offset() == 0) {
-    if (file_memory->Init(name(), 0)) {
-      return file_memory;
+    if (memory->Init(name(), 0)) {
+      return memory.release();
     }
     return nullptr;
   }
@@ -134,49 +133,49 @@ std::shared_ptr<Memory> MapInfo::CreateFileMemory() {
   // which can be smaller than elf header size. So make sure map_size is large enough
   // to read elf header.
   uint64_t map_size = std::max<uint64_t>(end() - start(), sizeof(ElfTypes64::Ehdr));
-  if (!file_memory->Init(name(), offset(), map_size)) {
+  if (!memory->Init(name(), offset(), map_size)) {
     return nullptr;
   }
 
   // Check if the start of this map is an embedded elf.
   uint64_t max_size = 0;
-  if (Elf::GetInfo(file_memory.get(), &max_size)) {
+  if (Elf::GetInfo(memory.get(), &max_size)) {
     set_elf_start_offset(offset());
     if (max_size > map_size) {
-      if (file_memory->Init(name(), offset(), max_size)) {
-        return file_memory;
+      if (memory->Init(name(), offset(), max_size)) {
+        return memory.release();
       }
       // Try to reinit using the default map_size.
-      if (file_memory->Init(name(), offset(), map_size)) {
-        return file_memory;
+      if (memory->Init(name(), offset(), map_size)) {
+        return memory.release();
       }
       set_elf_start_offset(0);
       return nullptr;
     }
-    return file_memory;
+    return memory.release();
   }
 
   // No elf at offset, try to init as if the whole file is an elf.
-  if (file_memory->Init(name(), 0) && Elf::IsValidElf(file_memory.get())) {
+  if (memory->Init(name(), 0) && Elf::IsValidElf(memory.get())) {
     set_elf_offset(offset());
-    return file_memory;
+    return memory.release();
   }
 
   // See if the map previous to this one contains a read-only map
   // that represents the real start of the elf data.
-  if (InitFileMemoryFromPreviousReadOnlyMap(file_memory.get())) {
-    return file_memory;
+  if (InitFileMemoryFromPreviousReadOnlyMap(memory.get())) {
+    return memory.release();
   }
 
   // Failed to find elf at start of file or at read-only map, return
   // file object from the current map.
-  if (file_memory->Init(name(), offset(), map_size)) {
-    return file_memory;
+  if (memory->Init(name(), offset(), map_size)) {
+    return memory.release();
   }
   return nullptr;
 }
 
-std::shared_ptr<Memory> MapInfo::CreateMemory(const std::shared_ptr<Memory>& process_memory) {
+Memory* MapInfo::CreateMemory(const std::shared_ptr<Memory>& process_memory) {
   if (end() <= start()) {
     return nullptr;
   }
@@ -190,7 +189,7 @@ std::shared_ptr<Memory> MapInfo::CreateMemory(const std::shared_ptr<Memory>& pro
 
   // First try and use the file associated with the info.
   if (!name().empty()) {
-    auto memory = CreateFileMemory();
+    Memory* memory = GetFileMemory();
     if (memory != nullptr) {
       return memory;
     }
@@ -207,9 +206,8 @@ std::shared_ptr<Memory> MapInfo::CreateMemory(const std::shared_ptr<Memory>& pro
   // map. In this case, there will be another read-only map that includes the
   // first part of the elf file. This is done if the linker rosegment
   // option is used.
-  std::shared_ptr<Memory> memory_range(
-      new MemoryRange(process_memory, start(), end() - start(), 0));
-  if (Elf::IsValidElf(memory_range.get())) {
+  std::unique_ptr<MemoryRange> memory(new MemoryRange(process_memory, start(), end() - start(), 0));
+  if (Elf::IsValidElf(memory.get())) {
     set_elf_start_offset(offset());
 
     auto next_real_map = GetNextRealMap();
@@ -217,7 +215,7 @@ std::shared_ptr<Memory> MapInfo::CreateMemory(const std::shared_ptr<Memory>& pro
     // Might need to peek at the next map to create a memory object that
     // includes that map too.
     if (offset() != 0 || next_real_map == nullptr || offset() >= next_real_map->offset()) {
-      return memory_range;
+      return memory.release();
     }
 
     // There is a possibility that the elf object has already been created
@@ -225,13 +223,12 @@ std::shared_ptr<Memory> MapInfo::CreateMemory(const std::shared_ptr<Memory>& pro
     // redo the work. If this happens, the elf for this map will eventually
     // be discarded.
     MemoryRanges* ranges = new MemoryRanges;
-    std::shared_ptr<Memory> memory_ranges(ranges);
     ranges->Insert(new MemoryRange(process_memory, start(), end() - start(), 0));
     ranges->Insert(new MemoryRange(process_memory, next_real_map->start(),
                                    next_real_map->end() - next_real_map->start(),
                                    next_real_map->offset() - offset()));
 
-    return memory_ranges;
+    return ranges;
   }
 
   auto prev_real_map = GetPrevRealMap();
@@ -251,8 +248,7 @@ std::shared_ptr<Memory> MapInfo::CreateMemory(const std::shared_ptr<Memory>& pro
   // the r-x section, which is not quite the right information.
   set_elf_start_offset(prev_real_map->offset());
 
-  MemoryRanges* ranges = new MemoryRanges;
-  std::shared_ptr<Memory> memory_ranges(ranges);
+  std::unique_ptr<MemoryRanges> ranges(new MemoryRanges);
   if (!ranges->Insert(new MemoryRange(process_memory, prev_real_map->start(),
                                       prev_real_map->end() - prev_real_map->start(), 0))) {
     return nullptr;
@@ -260,7 +256,7 @@ std::shared_ptr<Memory> MapInfo::CreateMemory(const std::shared_ptr<Memory>& pro
   if (!ranges->Insert(new MemoryRange(process_memory, start(), end() - start(), elf_offset()))) {
     return nullptr;
   }
-  return memory_ranges;
+  return ranges.release();
 }
 
 class ScopedElfCacheLock {
@@ -288,8 +284,7 @@ Elf* MapInfo::GetElf(const std::shared_ptr<Memory>& process_memory, ArchEnum exp
     }
   }
 
-  auto elf_memory = CreateMemory(process_memory);
-  elf().reset(new Elf(elf_memory));
+  elf().reset(new Elf(CreateMemory(process_memory)));
   // If the init fails, keep the elf around as an invalid object so we
   // don't try to reinit the object.
   elf()->Init();
@@ -371,7 +366,7 @@ uint64_t MapInfo::GetLoadBias(const std::shared_ptr<Memory>& process_memory) {
 
   // Call lightweight static function that will only read enough of the
   // elf data to get the load bias.
-  auto memory = CreateMemory(process_memory);
+  std::unique_ptr<Memory> memory(CreateMemory(process_memory));
   cur_load_bias = Elf::GetLoadBias(memory.get());
   set_load_bias(cur_load_bias);
   return cur_load_bias;
@@ -420,9 +415,9 @@ SharedString MapInfo::GetBuildID() {
     // This will only work if we can get the file associated with this memory.
     // If this is only available in memory, then the section name information
     // is not present and we will not be able to find the build id info.
-    auto file_memory = CreateFileMemory();
-    if (file_memory != nullptr) {
-      result = Elf::GetBuildID(file_memory.get());
+    std::unique_ptr<Memory> memory(GetFileMemory());
+    if (memory != nullptr) {
+      result = Elf::GetBuildID(memory.get());
     }
   }
   return SetBuildID(std::move(result));

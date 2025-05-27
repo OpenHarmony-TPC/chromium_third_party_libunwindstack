@@ -97,10 +97,11 @@ Regs* RegsArm::CreateFromUcontext(void* ucontext) {
 }
 
 bool RegsArm::StepIfSignalHandler(uint64_t elf_offset, Elf* elf, Memory* process_memory) {
+  uint32_t data;
+  Memory* elf_memory = elf->memory();
   // Read from elf memory since it is usually more expensive to read from
   // process memory.
-  uint32_t data;
-  if (!elf->memory()->ReadFully(elf_offset, &data, sizeof(data))) {
+  if (!elf_memory->ReadFully(elf_offset, &data, sizeof(data))) {
     return false;
   }
 

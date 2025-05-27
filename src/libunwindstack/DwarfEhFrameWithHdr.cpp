@@ -18,8 +18,6 @@
 
 #include <unwindstack/DwarfError.h>
 #include <unwindstack/DwarfStructs.h>
-#include <unwindstack/Elf.h>
-#include <unwindstack/ElfInterface.h>
 #include <unwindstack/Memory.h>
 
 #include "Check.h"
@@ -34,22 +32,19 @@ static inline bool IsEncodingRelative(uint8_t encoding) {
 }
 
 template <typename AddressType>
-bool DwarfEhFrameWithHdr<AddressType>::EhFrameInit(const SectionInfo& info) {
-  return DwarfSectionImpl<AddressType>::Init(info);
+bool DwarfEhFrameWithHdr<AddressType>::EhFrameInit(uint64_t offset, uint64_t size,
+                                                   int64_t section_bias) {
+  return DwarfSectionImpl<AddressType>::Init(offset, size, section_bias);
 }
 
 template <typename AddressType>
-bool DwarfEhFrameWithHdr<AddressType>::Init(const SectionInfo& info) {
-  if (info.flags & SHF_COMPRESSED) {
-    return false;
-  }
-
+bool DwarfEhFrameWithHdr<AddressType>::Init(uint64_t offset, uint64_t, int64_t section_bias) {
   memory_.clear_func_offset();
   memory_.clear_text_offset();
-  memory_.set_data_offset(info.offset);
-  memory_.set_cur_offset(info.offset);
+  memory_.set_data_offset(offset);
+  memory_.set_cur_offset(offset);
 
-  hdr_section_bias_ = info.bias;
+  hdr_section_bias_ = section_bias;
 
   // Read the first four bytes all at once.
   uint8_t data[4];
@@ -100,7 +95,7 @@ bool DwarfEhFrameWithHdr<AddressType>::Init(const SectionInfo& info) {
   }
 
   hdr_entries_offset_ = memory_.cur_offset();
-  hdr_entries_data_offset_ = info.offset;
+  hdr_entries_data_offset_ = offset;
 
   return true;
 }
